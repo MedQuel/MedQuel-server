@@ -1,4 +1,5 @@
 import { GraphQLError } from 'graphql';
+import { VALID_SPECIALTIES } from './onboardingValidation.js';
 import { VALID_DIFFICULTIES, type ValidDifficulty } from './quizValidation.js';
 
 
@@ -36,6 +37,7 @@ export function validateCreateChallengeInput(input: CreateChallengeInput): Valid
   const subject = input.subject?.trim();
   if (!subject) badInput('subject is required.');
   if (subject!.length > MAX_SUBJECT_LENGTH) badInput('subject is too long.');
+  if (!VALID_SPECIALTIES.includes(subject as never)) badInput(`Unknown subject "${subject}".`);
 
   const difficulty = input.difficulty?.toLowerCase();
   if (!VALID_DIFFICULTIES.includes(difficulty as ValidDifficulty)) {
