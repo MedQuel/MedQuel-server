@@ -5,8 +5,10 @@ import type { GraphQLContext } from '../context.js';
 import { isPremiumActive } from '../../utils/premium.js';
 import { resolveSpecialization } from '../../utils/specialization.js';
 import { AuthenticationError, NotOnboardedError } from '../../utils/errors.js';
+import { buildEntitlements } from '../../services/entitlements/entitlements.js';
 import { propagateProfileIdentity } from '../../services/profilePropagation.js';
 import { mapPendingPremiumReward } from '../../services/premiumRewardService.js';
+import { getEntitlementConfig } from '../../services/entitlements/entitlementConfig.js';
 import { deriveDescribesYouFromStudyLevel } from '../../validators/onboardingValidation.js';
 import { validateQuizPrefsInput, validateNotifPrefsInput, validateUpdateProfileInput } from '../../validators/profileValidation.js';
 import type { CurrentProfileForUpdate, QuizPrefsInput, NotifPrefsInput, UpdateProfileInput } from '../../validators/profileValidation.js';
@@ -48,6 +50,7 @@ export function mapUserDoc(uid: string, data: FirebaseFirestore.DocumentData) {
     friendCount: data.friendCount ?? 0,
     friendLimit: MAX_FRIENDS,
     isPremium: isPremiumActive(data),
+    usage: data.usage ?? null,
     subscriptionId: data.subscriptionId ?? null,
     premiumExpiresAt: data.premiumExpiresAt instanceof Timestamp
       ? data.premiumExpiresAt.toDate().toISOString()
@@ -190,4 +193,17 @@ export async function updateQuizPrefsResolver(_parent: unknown, args: { input: Q
   }
 
   return mergedPrefs;
+}
+
+export async function userEntitlementsResolver(
+  parent: { isPremium: boolean; usage: unknown },
+  _args: unknown,
+  context: GraphQLContext
+) {
+  const config = await getEntitlementConfig(context.db);
+
+  return buildEntitlements(
+    { isPremium: parent.isPremium, usage: parent.usage },
+    config
+  );
 }
