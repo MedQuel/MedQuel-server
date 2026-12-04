@@ -31,6 +31,7 @@ export interface QuestionForQuiz {
   imageUrl: string | null;
   difficulty: QuizDifficulty;
   questionType: string;
+  topic: string;
   marks: number;
 }
 export interface FetchQuestionsResult {
@@ -62,7 +63,7 @@ export class BigQueryService {
     limit: number;
   }): Promise<QuestionForQuiz[]> {
     const query = `
-      SELECT question_id, question_text, option_a, option_b, option_c, option_d, image_url, difficulty, question_type, marks
+      SELECT question_id, question_text, option_a, option_b, option_c, option_d, image_url, difficulty, question_type, topic, marks
       FROM \`${this.projectId}.${this.datasetId}.questions\`
       WHERE subject = @subject
         AND (@topic IS NULL OR topic = @topic)
@@ -108,6 +109,7 @@ export class BigQueryService {
       imageUrl: row.image_url ?? null,
       difficulty: row.difficulty,
       questionType: row.question_type,
+      topic: row.topic ?? '',
       marks: row.marks,
     }));
   }
@@ -175,7 +177,7 @@ export class BigQueryService {
     if (questionIds.length === 0) return [];
 
     const query = `
-      SELECT question_id, question_text, option_a, option_b, option_c, option_d, image_url, difficulty, question_type, marks
+      SELECT question_id, question_text, option_a, option_b, option_c, option_d, image_url, difficulty, question_type, topic, marks
       FROM \`${this.projectId}.${this.datasetId}.questions\`
       WHERE question_id IN UNNEST(@questionIds) AND is_active = TRUE
     `;
@@ -196,6 +198,7 @@ export class BigQueryService {
       imageUrl: row.image_url ?? null,
       difficulty: row.difficulty,
       questionType: row.question_type,
+      topic: row.topic ?? '',
       marks: row.marks,
     }));
   }
@@ -223,17 +226,19 @@ export class BigQueryService {
     }));
   }
 
-  async fetchTopicsForSubject(subject: string): Promise<string[]> {
+  async fetchTopicsForSubject(subject: string, includePremium: boolean): Promise<string[]> {
     const query = `
       SELECT DISTINCT topic
       FROM \`${this.projectId}.${this.datasetId}.questions\`
-      WHERE subject = @subject AND is_active = TRUE
+      WHERE subject = @subject
+        AND is_active = TRUE
+        AND (is_premium = FALSE OR @includePremium = TRUE)
       ORDER BY topic
     `;
     const [rows] = await this.bigquery.query({
       query,
-      params: { subject },
-      types: { subject: 'STRING' },
+      params: { subject, includePremium },
+      types: { subject: 'STRING', includePremium: 'BOOL' },
     });
 
     return rows.map((r) => r.topic as string);
