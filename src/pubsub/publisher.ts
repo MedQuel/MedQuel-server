@@ -1,5 +1,6 @@
 import { PubSub } from '@google-cloud/pubsub';
 import type { NotificationEvent } from '../types/notificationTypes.js';
+import type { InsightDelta } from '../services/analytics/insightDelta.js';
 
 
 export interface QuizCompletedEvent {
@@ -14,6 +15,7 @@ export interface QuizCompletedEvent {
   skippedCount: number;
   score: number;
   scorePercent: number;
+  insights?: InsightDelta | null;
   timeTaken: number;
   studySecs: number;
   epEarned: number;
