@@ -2,6 +2,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import type { Firestore } from 'firebase-admin/firestore';
 
 import { toISTDateKey } from '../utils/istDate.js';
+import { isPremiumActive } from '../utils/premium.js';
 import { MIN_ATTEMPTS_FOR_SUBJECT_HIGHLIGHT, computeSubjectPerformance } from './analyticsService.js';
 
 
@@ -153,10 +154,12 @@ export function pickCandidateForUser(candidates: DailyCandidate[], user: Firebas
   const live = candidates.filter((c) => c.endsAt.toMillis() > now.getTime());
   if (live.length === 0) return null;
 
-  const weakestFirst = computeSubjectPerformance(user.stats?.subjectStats ?? {})
-    .filter((s) => s.totalAttempted >= MIN_ATTEMPTS_FOR_SUBJECT_HIGHLIGHT)
-    .reverse()
-    .map((s) => s.subject);
+  const weakestFirst = isPremiumActive(user, now.getTime())
+    ? computeSubjectPerformance(user.stats?.subjectStats ?? {})
+      .filter((s) => s.totalAttempted >= MIN_ATTEMPTS_FOR_SUBJECT_HIGHLIGHT)
+      .reverse()
+      .map((s) => s.subject)
+    : [];
 
   const preferred: string[] = [
     ...(user.contentScope === 'focused' ? (user.focusSubjects ?? []) : []),
