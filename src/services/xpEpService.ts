@@ -40,12 +40,13 @@ export interface EpEarnedInput {
   scorePercent: number;
   passPercent: number;
   epBaseReward: number;
+  multiplier?: number;
 }
 export function computeEpEarned(input: EpEarnedInput): number {
   if (!input.isContestMode) return 0;
   if (input.scorePercent < input.passPercent) return 0;
 
-  return Math.round(input.epBaseReward * (input.scorePercent / 100));
+  return Math.round(input.epBaseReward * (input.scorePercent/100) * (input.multiplier ?? 1));
 }
 
 
