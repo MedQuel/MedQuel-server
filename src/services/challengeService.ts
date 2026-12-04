@@ -4,7 +4,9 @@ import type { Firestore, Query } from 'firebase-admin/firestore';
 import type { BigQueryService } from './bigqueryService.js';
 import { publishNotification } from '../pubsub/publisher.js';
 import { checkRateLimit } from '../middleware/rateLimiter.js';
+import { reserveUsage } from './entitlements/usageCounters.js';
 import { computeChallengeRewards } from './challenge/challengeRewards.js';
+import { getEntitlementConfig } from './entitlements/entitlementConfig.js';
 import type { ValidatedCreateChallenge } from '../validators/challengeValidation.js';
 import type { ChallengeDocument, ParticipantState } from '../types/challengeTypes.js';
 
@@ -91,6 +93,19 @@ export async function createChallenge(callerUid: string, input: ValidatedCreateC
   if (input.toUid === callerUid) throw new SelfChallengeError();
 
   const callerData = await assertOnboarded(callerUid, db);
+
+  let freeChallengeLimit: number | null = null;
+  if (!isPremiumActive(callerData)) {
+    freeChallengeLimit = (await getEntitlementConfig(db)).freeChallengesPerWeek;
+    reserveUsage({
+      uid: callerUid,
+      usage: callerData.usage,
+      feature: 'challenge',
+      limit: freeChallengeLimit,
+      now: new Date()
+    });
+  }
+
   await assertOnboarded(input.toUid, db);
   await assertFriends(callerUid, input.toUid, db);
 
@@ -139,7 +154,32 @@ export async function createChallenge(callerUid: string, input: ValidatedCreateC
     createdAt: now,
     updatedAt: now,
   };
-  await ref.set({ ...doc, challengeId: ref.id });
+
+  const challengeDoc = { ...doc, challengeId: ref.id };
+  if (freeChallengeLimit !== null) {
+    const limit = freeChallengeLimit;
+    const callerRef = db.collection('users').doc(callerUid);
+
+    await db.runTransaction(async (tx) => {
+      const callerSnap = await tx.get(callerRef);
+      if (!callerSnap.exists) throw new UserNotFoundError();
+
+      if (!isPremiumActive(callerSnap.data(), now.toMillis())) {
+        const reservation = reserveUsage({
+          uid: callerUid,
+          usage: callerSnap.data()!.usage,
+          feature: 'challenge',
+          limit,
+          now: now.toDate(),
+        });
+        tx.update(callerRef, { [reservation.fieldPath]: reservation.value });
+      }
+
+      tx.set(ref, challengeDoc);
+    });
+  } else {
+    await ref.set(challengeDoc);
+  }
 
   await publishNotification({
     userId: input.toUid,
