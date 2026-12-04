@@ -76,6 +76,7 @@ export const quizTypeDefs = `#graphql
   input QuizAnswerInput {
     questionId: ID!
     selectedOption: String
+    timeSpentSecs: Int
   }
   input SubmitQuizSessionInput {
     sessionId: ID!
@@ -101,6 +102,8 @@ export const quizTypeDefs = `#graphql
     timeTaken: Int!
     epEarned: Int!
     xpEarned: Int!
+    epMultiplier: Float!
+    potentialEpWithPremium: Int!
     updatedXpPoints: Int!
     updatedEpPoints: Int!
     updatedCurrentLevel: Int!
