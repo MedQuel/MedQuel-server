@@ -2,7 +2,9 @@ import { FieldPath } from 'firebase-admin/firestore';
 import type { Firestore, DocumentReference } from 'firebase-admin/firestore';
 
 import { getContests } from './contestService.js';
+import { isPremiumActive } from '../utils/premium.js';
 import { NotOnboardedError } from '../utils/errors.js';
+import { buildWeakRank } from './recommendationService.js';
 import { toISTDateKey, istDateKeyDaysAgo } from '../utils/istDate.js';
 import { buildDailyChallengeForUser, type DailyChallengeDTO } from './dailyChallengeService.js';
 
@@ -22,7 +24,11 @@ export interface HomeDataResult {
   performanceTrend: PerformanceTrendPointDTO[];
 }
 
-async function fetchActiveContestsForHome(db: Firestore, focusSubjects: string[]): Promise<HomeDataResult['activeContests']> {
+async function fetchActiveContestsForHome(
+  db: Firestore,
+  focusSubjects: string[],
+  weakRank: Map<string, number> | null
+): Promise<HomeDataResult['activeContests']> {
   const base = { status: 'active' };
 
   const regularQuery = async () => {
@@ -76,6 +82,10 @@ async function fetchActiveContestsForHome(db: Firestore, focusSubjects: string[]
       if (priority(a.contestType) !== priority(b.contestType)) {
         return priority(a.contestType) - priority(b.contestType);
       }
+      if (weakRank) {
+        const diff = (weakRank.get(a.subject) ?? weakRank.size) - (weakRank.get(b.subject) ?? weakRank.size);
+        if (diff !== 0) return diff;
+      }
       return new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime();
     })
     .slice(0, HOME_ACTIVE_CONTESTS_LIMIT);
@@ -127,7 +137,7 @@ export async function getHomeData(uid: string, db: Firestore): Promise<HomeDataR
   const now = new Date();
 
   const [activeContests, performanceTrend, dailyChallenge] = await Promise.all([
-    fetchActiveContestsForHome(db, focusSubjects),
+    fetchActiveContestsForHome(db, focusSubjects, isPremiumActive(userData) ? buildWeakRank(userData) : null),
     fetchLast7DaysTrend(userRef, now),
 
     buildDailyChallengeForUser(uid, userData, db, now).catch((err) => {
@@ -137,7 +147,7 @@ export async function getHomeData(uid: string, db: Firestore): Promise<HomeDataR
   ]);
 
   return {
-    dailyChallenge,
+    dailyChallenge: dailyChallenge && !dailyChallenge.completed ? dailyChallenge : null,
     activeContests,
     performanceTrend,
   };
