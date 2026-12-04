@@ -39,6 +39,29 @@ export const userTypeDefs = `#graphql
     subjects70Plus: Int!
   }
 
+  type UsageQuota {
+    limit: Int!
+    used: Int!
+    remaining: Int!
+    resetsAt: String!
+  }
+  type EntitlementFeatures {
+    premiumQuestionBank: Boolean!
+    premiumContests: Boolean!
+    aiStudyPlan: Boolean!
+    doubleEp: Boolean!
+    deepAnalytics: Boolean!
+    personalizedRecommendations: Boolean!
+    earlyAccess: Boolean!
+    prioritySupport: Boolean!
+  }
+  type Entitlements {
+    isPremium: Boolean!
+    features: EntitlementFeatures!
+    quizzes: UsageQuota
+    challenges: UsageQuota
+  }
+
   type User {
     uid: ID!
     displayName: String!
@@ -59,6 +82,7 @@ export const userTypeDefs = `#graphql
     premiumPlanId: String
     rewardPremiumDaysTotal: Int!
     pendingPremiumReward: PendingPremiumReward
+    entitlements: Entitlements!
     xpPoints: Int!
     epPoints: Int!
     currentLevel: Int!
