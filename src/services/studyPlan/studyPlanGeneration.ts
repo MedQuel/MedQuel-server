@@ -22,6 +22,7 @@ export async function generateWeekSessions(ctx: StudyPlanPromptContext): Promise
         systemInstruction,
         userContent,
         apiKeyIndex: attempt - 1,
+        maxOutputTokens: 4096
       });
       const validated = validateGeminiStudyPlanOutput(
         raw,
