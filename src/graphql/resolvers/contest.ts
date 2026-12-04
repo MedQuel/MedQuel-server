@@ -1,9 +1,11 @@
 import { Timestamp } from 'firebase-admin/firestore';
 
 import type { GraphQLContext } from '../context.js';
+import { isPremiumActive } from '../../utils/premium.js';
 import { AuthenticationError } from '../../utils/errors.js';
 import { startQuizSession } from '../../services/quizService.js';
 import { validateStartQuizSessionInput } from '../../validators/quizValidation.js';
+import { buildWeakRank, rankByWeakSubjects } from '../../services/recommendationService.js';
 import { getContest, getContests, assertContestExists } from '../../services/contestService.js';
 import { getPersonalizedContests, type GetContestsFilter } from '../../services/contestService.js';
 
@@ -21,20 +23,21 @@ export async function getContestsResolver(
   if (!context.user) throw new AuthenticationError();
 
   const { personalized, ...filter } = args.filter ?? {};
+  if (!personalized) return getContests(filter, context.db);
 
-  if (personalized && !filter.subject) {
-    const userDoc = await context.db.collection('users').doc(context.user.uid).get();
-    const userData = userDoc.data();
-    const focusSubjects: string[] = userData?.contentScope === 'focused'
-      ? (userData?.focusSubjects ?? [])
-      : [];
+  const userDoc = await context.db.collection('users').doc(context.user.uid).get();
+  const userData = userDoc.data();
+  const focusSubjects: string[] = userData?.contentScope === 'focused' ? (userData?.focusSubjects ?? []) : [];
 
-    if (focusSubjects.length > 0) {
-      return getPersonalizedContests(filter, focusSubjects, context.db);
-    }
+  const result = (!filter.subject && focusSubjects.length > 0)
+    ? await getPersonalizedContests(filter, focusSubjects, context.db)
+    : await getContests(filter, context.db);
+
+  if (userData && isPremiumActive(userData)) {
+    return { ...result, contests: rankByWeakSubjects(result.contests, buildWeakRank(userData)) };
   }
 
-  return getContests(filter, context.db);
+  return result;
 }
 
 export async function getTopPerformersResolver(parent: { contestId: string }, _args: unknown, context: GraphQLContext) {
