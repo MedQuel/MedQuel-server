@@ -54,4 +54,5 @@ export interface StudyPlanDocument {
   currentWeekStartDate: string;
   sessions: StudyPlanSessionItem[];
   generatedBy: 'ai' | 'fallback';
+  isStale: boolean;
 }
