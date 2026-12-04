@@ -5,14 +5,18 @@ import type { GraphQLContext } from '../graphql/context.js';
 import type { QuestionForQuiz } from './bigqueryService.js';
 import { checkRateLimit } from '../middleware/rateLimiter.js';
 import { publishQuizCompleted } from '../pubsub/publisher.js';
+import { reserveUsage } from './entitlements/usageCounters.js';
+import { assertPremium } from './entitlements/entitlements.js';
+import { buildInsightDelta } from './analytics/insightDelta.js';
+import { getEntitlementConfig } from './entitlements/entitlementConfig.js';
 import { gradeQuizSession, type QuestionGradeResult } from './gradingService.js';
 import { recordChallengeResult, type ChallengeOutcome } from './challenge/challengeResolution.js';
 import { updateStreak, computeXpEarned, computeEpEarned, computeLevelFromXp } from './xpEpService.js';
 import type { ValidatedStartQuizSession, ValidatedSubmitQuizSession } from '../validators/quizValidation.js';
 
 import { isPremiumActive } from '../utils/premium.js';
+import { NotOnboardedError, AuthenticationError } from '../utils/errors.js';
 import { ContestNotActiveError, ChallengeNotActiveError } from '../utils/errors.js';
-import { ForbiddenError, NotOnboardedError, AuthenticationError } from '../utils/errors.js';
 import { InsufficientQuestionsError, SessionAlreadyCompletedError } from '../utils/errors.js';
 import { NotChallengeParticipantError, ChallengeSessionAlreadyStartedError } from '../utils/errors.js';
 import { SessionNotFoundError, ContestNotFoundError, ChallengeNotFoundError } from '../utils/errors.js';
@@ -35,6 +39,7 @@ const topicCache = new Map<string, TopicCacheEntry>();
 interface OnboardedUser {
   uid: string;
   isPremium: boolean;
+  usage: unknown;
 }
 interface TopicCacheEntry {
   topics: string[];
@@ -65,6 +70,7 @@ interface QuizSessionForGrading {
   userId: string;
   quizType: string;
   subject: string;
+  questionMeta?: Record<string, { t: string; d: string }>;
   difficulty: string;
   contestId: string | null;
   challengeId: string | null;
@@ -99,6 +105,8 @@ export interface SubmitQuizSessionResult {
   timeTaken: number;
   epEarned: number;
   xpEarned: number;
+  epMultiplier: number;
+  potentialEpWithPremium: number;
   updatedXpPoints: number;
   updatedEpPoints: number;
   updatedCurrentLevel: number;
@@ -120,7 +128,7 @@ export async function fetchOnboardedUser(context: GraphQLContext): Promise<Onboa
   if (!doc.exists) throw new NotOnboardedError();
 
   const data = doc.data()!;
-  return { uid, isPremium: isPremiumActive(data) };
+  return { uid, isPremium: isPremiumActive(data), usage: data.usage };
 }
 
 function reorderByIds(ids: string[], questions: QuestionForQuiz[]): QuestionForQuiz[] {
@@ -223,6 +231,7 @@ async function fetchSessionForSubmission(sessionId: string, uid: string, db: Fir
     userId: data.userId,
     quizType: data.quizType,
     subject: data.subject,
+    questionMeta: data.questionMeta ?? undefined,
     difficulty: data.difficulty,
     contestId: data.contestId ?? null,
     challengeId: data.challengeId ?? null,
@@ -242,6 +251,19 @@ export async function startQuizSession(input: ValidatedStartQuizSession, context
 
   checkRateLimit(`startQuizSession:${user.uid}`, { limit: 10, windowMs: 60_000 });
 
+  let freeQuizLimit: number | null = null;
+  if (input.mode === 'practice' && !user.isPremium) {
+    freeQuizLimit = (await getEntitlementConfig(db)).freeQuizzesPerDay;
+
+    reserveUsage({
+      uid: user.uid,
+      usage: user.usage,
+      feature: 'quiz',
+      limit: freeQuizLimit,
+      now: new Date()
+    });
+  }
+
   let contestTitle: string | null = null;
   let subject: string;
   let difficulty: string;
@@ -258,9 +280,7 @@ export async function startQuizSession(input: ValidatedStartQuizSession, context
 
   if (input.mode === 'contest') {
     const contest = await fetchActiveContest(input.contestId, db);
-    if (contest.isPremium && !user.isPremium) {
-      throw new ForbiddenError('This contest requires an active premium subscription.');
-    }
+    if (contest.isPremium) assertPremium(user.isPremium, 'premium_contest', user.uid);
 
     contestTitle = contest.title;
     subject = contest.subject;
@@ -330,7 +350,7 @@ export async function startQuizSession(input: ValidatedStartQuizSession, context
 
   const startedAt = Timestamp.now();
 
-  await sessionRef.set({
+  const sessionDoc = {
     sessionId: sessionRef.id,
     userId: user.uid,
     contestId: input.mode === 'contest' ? input.contestId : null,
@@ -342,6 +362,7 @@ export async function startQuizSession(input: ValidatedStartQuizSession, context
     topic,
     timeLimitSecs,
     questionIds,
+    questionMeta: Object.fromEntries(questions.map((q) => [q.questionId, { t: q.topic, d: q.difficulty }])),
     wrongPenalty,
     epBaseReward,
     passPercent,
@@ -357,7 +378,33 @@ export async function startQuizSession(input: ValidatedStartQuizSession, context
     status: 'in_progress',
     startedAt,
     completedAt: null,
-  });
+  };
+
+  if (freeQuizLimit !== null) {
+    const limit = freeQuizLimit;
+    const userRef = db.collection('users').doc(user.uid);
+
+    await db.runTransaction(async (tx) => {
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists) throw new NotOnboardedError();
+      const userData = userSnap.data()!;
+
+      if (!isPremiumActive(userData, startedAt.toMillis())) {
+        const reservation = reserveUsage({
+          uid: user.uid,
+          usage: userData.usage,
+          feature: 'quiz',
+          limit,
+          now: startedAt.toDate(),
+        });
+        tx.update(userRef, { [reservation.fieldPath]: reservation.value });
+      }
+
+      tx.set(sessionRef, sessionDoc);
+    });
+  } else {
+    await sessionRef.set(sessionDoc);
+  }
 
   return {
     sessionId: sessionRef.id,
@@ -388,6 +435,8 @@ export async function submitQuizSession(input: ValidatedSubmitQuizSession, conte
     session.wrongPenalty,
     bigqueryService
   );
+  const insights = buildInsightDelta(session.questionMeta, grading.results, input.answers);
+  const entitlementConfig = await getEntitlementConfig(db);
 
   const totalInSession = grading.results.length;
   const answeredCount = grading.correctCount + grading.wrongCount;
@@ -443,13 +492,21 @@ export async function submitQuizSession(input: ValidatedSubmitQuizSession, conte
       isFirstActivityToday: streak.isFirstActivityToday,
     });
 
-    let epEarned = computeEpEarned({
+    const isPremiumNow = isPremiumActive(userData, now.toMillis());
+    const bonusEligible = isContestMode && !isRepeatContestAttempt;
+    const epInput = {
       isContestMode,
       scorePercent: grading.scorePercent,
       passPercent: session.passPercent,
       epBaseReward: session.epBaseReward,
-    });
-    if (isRepeatContestAttempt) epEarned = Math.round(epEarned * REPEAT_ATTEMPT_EP_RATIO);
+    };
+
+    const baseEp = computeEpEarned({ ...epInput, multiplier: 1 });
+    const premiumEp = bonusEligible ? computeEpEarned({ ...epInput, multiplier: entitlementConfig.premiumEpMultiplier }) : baseEp;
+
+    const epEarned = isRepeatContestAttempt ? Math.round(baseEp * REPEAT_ATTEMPT_EP_RATIO) : isPremiumNow ? premiumEp : baseEp;
+    const epMultiplier = isPremiumNow && bonusEligible ? entitlementConfig.premiumEpMultiplier : 1;
+    const potentialEpWithPremium = isRepeatContestAttempt ? epEarned : premiumEp;
 
     const updatedXpPoints = (userData.xpPoints ?? 0) + xpEarned;
     const updatedEpPoints = (userData.epPoints ?? 0) + epEarned;
@@ -566,6 +623,8 @@ export async function submitQuizSession(input: ValidatedSubmitQuizSession, conte
       epEarned,
       updatedXpPoints,
       updatedEpPoints,
+      epMultiplier,
+      potentialEpWithPremium,
       timeTaken,
       studySecs: creditedStudySecs,
       updatedCurrentLevel,
@@ -601,6 +660,7 @@ export async function submitQuizSession(input: ValidatedSubmitQuizSession, conte
     skippedCount: grading.skippedCount,
     score: grading.score,
     scorePercent: grading.scorePercent,
+    insights,
     timeTaken: txResult.timeTaken,
     studySecs: txResult.studySecs,
     epEarned: txResult.epEarned,
@@ -619,6 +679,8 @@ export async function submitQuizSession(input: ValidatedSubmitQuizSession, conte
     timeTaken: txResult.timeTaken,
     epEarned: txResult.epEarned,
     xpEarned: txResult.xpEarned,
+    epMultiplier: txResult.epMultiplier,
+    potentialEpWithPremium: txResult.potentialEpWithPremium,
     updatedXpPoints: txResult.updatedXpPoints,
     updatedEpPoints: txResult.updatedEpPoints,
     updatedCurrentLevel: txResult.updatedCurrentLevel,
@@ -633,11 +695,14 @@ export async function submitQuizSession(input: ValidatedSubmitQuizSession, conte
 }
 
 export async function getTopicsForSubject(subject: string, context: GraphQLContext): Promise<string[]> {
-  const cached = topicCache.get(subject);
+  const user = await fetchOnboardedUser(context);
+
+  const cacheKey = `${subject}|${user.isPremium ? 'premium' : 'free'}`;
+  const cached = topicCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.topics;
 
-  const topics = await context.bigqueryService.fetchTopicsForSubject(subject);
-  topicCache.set(subject, { topics, expiresAt: Date.now() + TOPIC_CACHE_TTL_MS });
+  const topics = await context.bigqueryService.fetchTopicsForSubject(subject, user.isPremium);
+  topicCache.set(cacheKey, { topics, expiresAt: Date.now()+TOPIC_CACHE_TTL_MS });
 
   return topics;
 }
