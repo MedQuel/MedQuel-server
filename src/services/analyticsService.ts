@@ -1,14 +1,18 @@
 import { FieldPath, Timestamp } from 'firebase-admin/firestore';
 import type { Firestore, DocumentReference } from 'firebase-admin/firestore';
 
+import { isPremiumActive } from '../utils/premium.js';
 import { NotOnboardedError } from '../utils/errors.js';
 import { toISTDateKey, istDateKeyDaysAgo } from '../utils/istDate.js';
+import { buildDeepInsights, type DeepInsightsDTO } from './analytics/deepInsights.js';
 
 
 export const MIN_ATTEMPTS_FOR_SUBJECT_HIGHLIGHT = 5;
+const FREE_HEATMAP_DAYS = 7;
+const PREMIUM_HEATMAP_DAYS = 30;
+const FREE_RECENT_ATTEMPTS = 5;
+const PREMIUM_RECENT_ATTEMPTS = 15;
 const DEFAULT_PASS_THRESHOLD_PERCENT = 60;
-const HEATMAP_LOOKBACK_DAYS = 30;
-const RECENT_ATTEMPTS_LIMIT = 15;
 const CONTEST_QUIZ_TYPES = new Set(['contest', 'daily']);
 
 interface SubjectStatsEntry {
@@ -38,6 +42,7 @@ export interface RecentAttemptDTO {
   passed: boolean;
   completedAt: string;
 }
+
 export interface AnalyticsResult {
   overallAccuracy: number;
   avgScore: number;
@@ -46,6 +51,8 @@ export interface AnalyticsResult {
   subjectPerformance: SubjectPerformanceDTO[];
   heatmap: HeatmapEntryDTO[];
   recentAttempts: RecentAttemptDTO[];
+  isLimited: boolean;
+  insights: DeepInsightsDTO | null;
 }
 
 export function computeSubjectPerformance(subjectStats: Record<string, SubjectStatsEntry>): SubjectPerformanceDTO[] {
@@ -79,9 +86,9 @@ function computeAttemptTitle(data: FirebaseFirestore.DocumentData): string {
   return `Quiz on ${data.subject}`;
 }
 
-async function fetchHeatmap(userRef: DocumentReference, now: Date): Promise<HeatmapEntryDTO[]> {
+async function fetchHeatmap(userRef: DocumentReference, now: Date, lookbackDays: number): Promise<HeatmapEntryDTO[]> {
   const todayKey = toISTDateKey(now);
-  const startKey = istDateKeyDaysAgo(now, HEATMAP_LOOKBACK_DAYS);
+  const startKey = istDateKeyDaysAgo(now, lookbackDays);
 
   const snap = await userRef
     .collection('activityLog')
@@ -95,17 +102,17 @@ async function fetchHeatmap(userRef: DocumentReference, now: Date): Promise<Heat
     return {
       date: doc.id,
       questionsAttempted: data.questionsAttempted ?? 0,
-      minutesStudied: Math.round((data.minutesStudied ?? 0)*10) / 10,
+      minutesStudied: Math.round((data.minutesStudied ?? 0) * 10)/10,
     };
   });
 }
 
-async function fetchRecentAttempts(uid: string, db: Firestore): Promise<RecentAttemptDTO[]> {
+async function fetchRecentAttempts(uid: string, db: Firestore, limit: number): Promise<RecentAttemptDTO[]> {
   const snap = await db
     .collection('quizSessions')
     .where('userId', '==', uid)
     .orderBy('completedAt', 'desc')
-    .limit(RECENT_ATTEMPTS_LIMIT)
+    .limit(limit)
     .get();
 
   return snap.docs
@@ -140,6 +147,7 @@ export async function getAnalytics(uid: string, db: Firestore): Promise<Analytic
   if (!userSnap.exists) throw new NotOnboardedError();
 
   const userData = userSnap.data()!;
+  const isPremium = isPremiumActive(userData);
   const stats = userData.stats ?? {};
   const subjectStats: Record<string, SubjectStatsEntry> = stats.subjectStats ?? {};
 
@@ -159,18 +167,21 @@ export async function getAnalytics(uid: string, db: Firestore): Promise<Analytic
   const { best, weak } = pickBestAndWeakSubject(subjectPerformance);
 
   const now = new Date();
-  const [heatmap, recentAttempts] = await Promise.all([
-    fetchHeatmap(userRef, now),
-    fetchRecentAttempts(uid, db),
+  const [heatmap, recentAttempts, summarySnap] = await Promise.all([
+    fetchHeatmap(userRef, now, isPremium ? PREMIUM_HEATMAP_DAYS : FREE_HEATMAP_DAYS),
+    fetchRecentAttempts(uid, db, isPremium ? PREMIUM_RECENT_ATTEMPTS : FREE_RECENT_ATTEMPTS),
+    isPremium ? userRef.collection('insights').doc('summary').get() : Promise.resolve(null),
   ]);
 
   return {
     overallAccuracy,
     avgScore,
-    bestSubject: best,
-    weakSubject: weak,
+    bestSubject: isPremium ? best : null,
+    weakSubject: isPremium ? weak : null,
     subjectPerformance,
     heatmap,
     recentAttempts,
+    isLimited: !isPremium,
+    insights: isPremium ? buildDeepInsights(summarySnap?.data(), heatmap, now) : null,
   };
 }
