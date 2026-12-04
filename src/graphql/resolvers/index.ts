@@ -3,7 +3,6 @@ import { getAnalyticsResolver } from './analytics.js';
 import { getLeaderboardResolver } from './leaderboard.js';
 import { getAchievementsResolver } from './achievements.js';
 import { completeOnboardingResolver } from './onboarding.js';
-import { meResolver, updateProfileResolver } from './user.js';
 import { deleteMyAccountResolver } from './accountDeletion.js';
 import { getContestsResolver, getContestResolver } from './contest.js';
 import { getChallengeResolver, getChallengesResolver } from './challenge.js';
@@ -16,6 +15,7 @@ import { createChallengeResolver, respondChallengeResolver } from './challenge.j
 import { removeFriendResolver, getPendingFriendRequestsResolver } from './friends.js';
 import { sendFriendRequestResolver, respondFriendRequestResolver } from './friends.js';
 import { initiatePlayPurchaseResolver, verifyPlayPurchaseResolver } from './payment.js';
+import { meResolver, updateProfileResolver, userEntitlementsResolver } from './user.js';
 import { registerDeviceTokenResolver, unregisterDeviceTokenResolver } from './notification.js';
 import { getUserProfileResolver, searchUsersResolver, getFriendsResolver } from './friends.js';
 import { getNotificationsResolver, getUnreadNotificationCountResolver } from './notification.js';
@@ -75,6 +75,9 @@ export const resolvers = {
     markAllNotificationsRead: markAllNotificationsReadResolver,
     registerDeviceToken: registerDeviceTokenResolver,
     unregisterDeviceToken: unregisterDeviceTokenResolver,
+  },
+  User: {
+    entitlements: userEntitlementsResolver,
   },
   Contest: {
     topPerformers: getTopPerformersResolver,
