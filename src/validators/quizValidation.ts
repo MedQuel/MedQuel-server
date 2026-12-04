@@ -1,5 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { MAX_QUESTION_COUNT } from '../utils/limits.js';
+import { VALID_SPECIALTIES } from './onboardingValidation.js';
 
 
 const MIN_QUESTION_COUNT = 2;
@@ -103,6 +104,7 @@ export function validateStartQuizSessionInput(input: StartQuizSessionInput): Val
   const subject = input.subject?.trim();
   if (!subject) badInput('subject is required.');
   if (subject!.length > MAX_SUBJECT_LENGTH) badInput('subject is too long.');
+  if (!VALID_SPECIALTIES.includes(subject as never)) badInput(`Unknown subject "${subject}".`);
 
   const difficulty = input.difficulty?.toLowerCase();
   if (!VALID_DIFFICULTIES.includes(difficulty as ValidDifficulty)) {
@@ -147,6 +149,8 @@ export function validateGetTopicsForSubjectInput(subject: string): string {
   const trimmed = subject?.trim();
   if (!trimmed) badInput('subject is required.');
   if (trimmed!.length > MAX_SUBJECT_LENGTH) badInput('subject is too long.');
+  if (!VALID_SPECIALTIES.includes(trimmed as never)) badInput(`Unknown subject "${trimmed}".`);
+
   return trimmed!;
 }
 
@@ -155,6 +159,7 @@ const VALID_OPTIONS = ['A', 'B', 'C', 'D'];
 export interface QuizAnswerInput {
   questionId: string;
   selectedOption?: string | null;
+  timeSpentSecs?: number | null;
 }
 export interface SubmitQuizSessionInput {
   sessionId: string;
@@ -163,6 +168,7 @@ export interface SubmitQuizSessionInput {
 export interface ValidatedAnswer {
   questionId: string;
   selectedOption: 'A' | 'B' | 'C' | 'D' | null;
+  timeSpentSecs: number | null;
 }
 export interface ValidatedSubmitQuizSession {
   sessionId: string;
@@ -211,7 +217,12 @@ export function validateSubmitQuizSessionInput(input: SubmitQuizSessionInput): V
       }
     }
 
-    return { questionId, selectedOption };
+    const rawTime = answer.timeSpentSecs;
+    const timeSpentSecs = typeof rawTime === 'number' && Number.isFinite(rawTime)
+      ? Math.min(Math.max(Math.round(rawTime), 0), 600)
+      : null;
+
+    return { questionId, selectedOption, timeSpentSecs };
   });
 
   return { sessionId, answers };
