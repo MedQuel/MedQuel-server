@@ -44,6 +44,7 @@ export const studyPlanTypeDefs = `#graphql
     currentWeekStartDate: String!
     sessions: [StudyPlanSession!]!
     generatedBy: String!
+    isStale: Boolean!
   }
 
   input GenerateStudyPlanInput {
