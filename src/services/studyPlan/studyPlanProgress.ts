@@ -2,6 +2,8 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 
 import { mapStudyPlanDoc } from './studyPlanMapper.js';
+import { isPremiumActive } from '../../utils/premium.js';
+import { assertPremium } from '../entitlements/entitlements.js';
 import { computeLevelFromXp } from '../../services/xpEpService.js';
 import type { StudyPlanDocument } from '../../types/studyPlanTypes.js';
 import { NotOnboardedError, SessionNotFoundError, InvalidStudyPlanLinkError } from '../../utils/errors.js';
@@ -42,9 +44,16 @@ export async function markStudySessionComplete(
   const planRef = db.collection('studyPlans').doc(uid);
 
   const result = await db.runTransaction(async (tx) => {
-    const planSnap = await tx.get(planRef);
+    const [planSnap, userSnap] = await Promise.all([
+      tx.get(planRef),
+      tx.get(userRef)
+    ]);
+    if (!userSnap.exists) throw new NotOnboardedError();
+    assertPremium(isPremiumActive(userSnap.data(), Date.now()), 'ai_study_plan', uid);
+
     if (!planSnap.exists) throw new NotOnboardedError('You do not have a study plan yet.');
 
+    const userData = userSnap.data()!;
     const planData = planSnap.data()!;
     const sessions = (planData.sessions ?? []) as any[];
     const index = sessions.findIndex((s) => s.sessionId === sessionId);
@@ -88,13 +97,6 @@ export async function markStudySessionComplete(
     } else {
       updatedSession = { ...session, status: 'completed', completedAt: now };
       xpToCredit = session.xpReward ?? 0;
-    }
-
-    let userData: FirebaseFirestore.DocumentData | null = null;
-    if (xpToCredit > 0) {
-      const userSnap = await tx.get(userRef);
-      if (!userSnap.exists) throw new NotOnboardedError();
-      userData = userSnap.data()!;
     }
 
     const updatedSessions = [...sessions];
