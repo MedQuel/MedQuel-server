@@ -1,4 +1,6 @@
 import type { Timestamp } from 'firebase-admin/firestore';
+
+import { getISTWeekStartDateKey } from '../../utils/istDate.js';
 import type { StudyPlanDocument, StudyPlanSessionItem } from '../../types/studyPlanTypes.js';
 
 
@@ -53,5 +55,6 @@ export function mapStudyPlanDoc(data: FirebaseFirestore.DocumentData): StudyPlan
     currentWeekStartDate: data.currentWeekStartDate,
     sessions: (data.sessions ?? []).map(mapSession),
     generatedBy: data.generatedBy ?? 'ai',
+    isStale: (data.currentWeekStartDate ?? '') < getISTWeekStartDateKey(new Date()),
   };
 }
