@@ -1,18 +1,21 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import type { Firestore } from 'firebase-admin/firestore';
 
+import { checkRateLimit } from '../middleware/rateLimiter.js';
+import { assertPremium } from './entitlements/entitlements.js';
 import { mapStudyPlanDoc } from './studyPlan/studyPlanMapper.js';
 import { generateWeekSessions } from './studyPlan/studyPlanGeneration.js';
-import { validateGenerateStudyPlanInput } from '../validators/studyPlanValidation.js';
 import { computeMilestones, computeWeeklyXpTarget } from './studyPlan/studyPlanShell.js';
+import { MIN_ATTEMPTS_FOR_SUBJECT_HIGHLIGHT, computeSubjectPerformance } from './analyticsService.js';
 
+import { isPremiumActive } from '../utils/premium.js';
 import { VALID_SPECIALTIES } from '../validators/onboardingValidation.js';
 import { getISTWeekStartDateKey, toISTDateKey } from '../utils/istDate.js';
+import { validateGenerateStudyPlanInput } from '../validators/studyPlanValidation.js';
 import type { ValidatedGeminiSession } from '../validators/studyPlanOutputValidation.js';
 import type { StudyPlanDocument, StudyPlanSessionItem } from '../types/studyPlanTypes.js';
 import { NotOnboardedError, StudyPlanRegenerationCooldownError } from '../utils/errors.js';
 import { type Weekday, type GenerateStudyPlanInput } from '../validators/studyPlanValidation.js';
-import { MIN_ATTEMPTS_FOR_SUBJECT_HIGHLIGHT, computeSubjectPerformance } from './analyticsService.js';
 
 
 const MIN_REGENERATION_INTERVAL_MS = 2*24 * 60*60 * 1000;
@@ -122,6 +125,10 @@ function assertRegenerationAllowed(existingData: FirebaseFirestore.DocumentData 
 
 
 export async function getStudyPlan(uid: string, db: Firestore): Promise<StudyPlanDocument | null> {
+  const userSnap = await db.collection('users').doc(uid).get();
+  if (!userSnap.exists) throw new NotOnboardedError();
+  assertPremium(isPremiumActive(userSnap.data()), 'ai_study_plan', uid);
+
   const doc = await db.collection('studyPlans').doc(uid).get();
   if (!doc.exists) return null;
 
@@ -133,16 +140,19 @@ export async function generateStudyPlan(uid: string, rawInput: GenerateStudyPlan
 
   const userRef = db.collection('users').doc(uid);
   const planRef = db.collection('studyPlans').doc(uid);
-
   const [userSnap, existingPlanSnap] = await Promise.all([
     userRef.get(),
     planRef.get(),
   ]);
   if (!userSnap.exists) throw new NotOnboardedError();
 
+  const userData = userSnap.data()!;
+
+  assertPremium(isPremiumActive(userData), 'ai_study_plan', uid);
+  checkRateLimit(`generateStudyPlan:${uid}`, { limit: 6, windowMs: 10*60*1000 });
+
   assertRegenerationAllowed(existingPlanSnap.exists ? existingPlanSnap.data()! : undefined);
 
-  const userData = userSnap.data()!;
   const subjectPriority = resolveSubjectPriority(userData, validatedInput.subjectPriority);
   const weakSubjects = buildWeakSubjectsContext(userData);
 
@@ -184,7 +194,7 @@ export async function generateStudyPlan(uid: string, rawInput: GenerateStudyPlan
     lifetimeSessionsCompleted: 0,
     createdAt: existingPlanSnap.exists ? existingPlanSnap.data()!.createdAt : nowTs,
     updatedAt: nowTs,
-    lastRegeneratedAt: nowTs,
+    lastRegeneratedAt: generatedBy === 'ai' ? nowTs : (existingPlanSnap.data()?.lastRegeneratedAt ?? null),
   };
   await planRef.set(planDoc);
 
