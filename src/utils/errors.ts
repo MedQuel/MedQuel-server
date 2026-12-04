@@ -1,5 +1,11 @@
 import { GraphQLError } from 'graphql';
+import type { PremiumFeature, MeteredFeature } from '../types/entitlementTypes.js';
 
+
+const FREE_LIMIT_LABELS: Record<MeteredFeature, string> = {
+  quiz: 'practice quizzes today',
+  challenge: 'challenges this week',
+};
 
 /**
  * Throw this from any resolver when context.user is null but the
@@ -192,7 +198,7 @@ export class NotFriendsError extends GraphQLError {
  */
 export class StudyPlanRegenerationCooldownError extends GraphQLError {
   constructor(remainingHours: number) {
-    super(`You can regenerate your study plan again in ${remainingHours} hours${remainingHours}.`, {
+    super(`You can regenerate your study plan again in ${remainingHours} hours.`, {
       extensions: { code: 'FAILED_PRECONDITION' },
     });
   }
@@ -388,5 +394,27 @@ export class PlayPurchaseInvalidError extends GraphQLError {
 export class PlayVerificationUnavailableError extends GraphQLError {
   constructor(message = 'Purchase verification is temporarily unavailable. Please try again shortly.') {
     super(message, { extensions: { code: 'SERVICE_UNAVAILABLE' } });
+  }
+}
+
+/**
+ * Throw when a free user tries to use a premium-only feature.
+ * The client reads extensions.feature to decide which paywall to show.
+ */
+export class PremiumRequiredError extends GraphQLError {
+  constructor(feature: PremiumFeature, message = 'This feature is available with MedQuel Premium.') {
+    super(message, { extensions: { code: 'PREMIUM_REQUIRED', feature } });
+  }
+}
+
+/**
+ * Throw when a free user has used up a metered allowance (quizzes per day, challenges per week).
+ * extensions.resetsAt lets the client show "resets at 12:00 AM".
+ */
+export class FreeLimitReachedError extends GraphQLError {
+  constructor(feature: MeteredFeature, limit: number, resetsAt: Date) {
+    super(`You've used all ${limit} free ${FREE_LIMIT_LABELS[feature]}. Upgrade to Premium for unlimited access.`, {
+      extensions: { code: 'FREE_LIMIT_REACHED', feature, limit, resetsAt: resetsAt.toISOString() },
+    });
   }
 }
