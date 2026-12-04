@@ -5,26 +5,10 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ─────> Users
-    // Read: only your own profile.
-    // Write: only your own profile, AND only for fields the client is allowed to self-edit.
-    // Everything that affects trust/economy (role, isPremium, XP, EP, streaks, badges) can only be changed by the backend.
+    // Clients may only READ their own profile. Every write goes through the GraphQL API (Admin SDK), which validates input.
     match /users/{userId} {
       allow read: if request.auth != null && request.auth.uid == userId;
-      allow create: if false;
-      
-      allow update: if request.auth != null && request.auth.uid == userId && !request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny([
-          'uid', 'displayNameLower', 'role', 'contentScope', 'focusSubjects',
-          'describesYou', 'targetExam', 'studyLevel', 'yearOfStudy', 'specialties',
-          'isPremium', 'subscriptionId', 'premiumExpiresAt', 'premiumPlanId',
-          'xpPoints', 'epPoints', 'currentLevel', 'currentStreak', 'longestStreak',
-          'lastActiveDate', 'totalQuestions', 'totalCorrect', 'studyHours',
-          'stats', 'badges', 'badgeProgress', 'badgeEarnedAt', 'friendCount',
-          'hasEverPurchased', 'rewardPremiumDaysTotal', 'pendingPremiumRewards',
-          'notifPrefs', 'quizPrefs', 'notifTokens', 'createdAt',
-        ]);
-
-      allow delete: if false;
+      allow create, update, delete: if false;
 
       match /subjectPerformance/{subjectId} {
         allow read: if request.auth != null && request.auth.uid == userId;
