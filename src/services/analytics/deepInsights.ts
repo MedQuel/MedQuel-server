@@ -2,6 +2,7 @@ import { getISTWeekStartDateKey, toISTDateKey } from '../../utils/istDate.js';
 
 
 const MIN_TOPIC_ATTEMPTS = 3;
+const MIN_STRONG_ATTEMPTS = 5;
 const MIN_WEEK_ATTEMPTS = 5;
 const MIN_TIMED_ANSWERS = 10;
 const MASTERY_ACCURACY = 70;
@@ -53,7 +54,7 @@ export interface WeeklySummaryDTO {
   activeDays: number;
 }
 export interface InsightHighlightDTO {
-  kind: 'improving' | 'declining' | 'weak_topic' | 'rushing' | 'consistency';
+  kind: 'improving' | 'declining' | 'weak_topic' | 'rushing' | 'consistency' | 'careless';
   subject: string | null;
   topic: string | null;
   value: number;
@@ -104,7 +105,7 @@ export function buildDeepInsights(
     .sort((a, b) => a.accuracy-b.accuracy || b.attempted-a.attempted)
     .slice(0, WEAK_TOPICS_LIMIT);
   const strongTopics = rated
-    .filter((t) => t.accuracy >= MASTERY_ACCURACY)
+    .filter((t) => t.accuracy >= MASTERY_ACCURACY && t.attempted >= MIN_STRONG_ATTEMPTS)
     .sort((a, b) => b.accuracy-a.accuracy || b.attempted-a.attempted)
     .slice(0, STRONG_TOPICS_LIMIT);
 
@@ -217,6 +218,20 @@ export function buildDeepInsights(
       value: weakest.accuracy,
     });
   }
+
+  const easyRow = difficultyBreakdown.find((r) => r.difficulty === 'easy');
+  const harderRow = [...difficultyBreakdown]
+    .reverse()
+    .find((r) => r.difficulty !== 'easy' && r.attempted >= 10 && easyRow && r.accuracy-easyRow.accuracy >= 10);
+  if (easyRow && easyRow.attempted >= 10 && harderRow) {
+    highlights.push({
+      kind: 'careless',
+      subject: null,
+      topic: null,
+      value: round1(harderRow.accuracy - easyRow.accuracy),
+    });
+  }
+
   if (timeInsights && timeInsights.rushedWrong >= 5) {
     highlights.push({
       kind: 'rushing',
