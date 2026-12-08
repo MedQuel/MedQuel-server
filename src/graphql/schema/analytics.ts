@@ -23,7 +23,7 @@ export const analyticsTypeDefs = `#graphql
     completedAt: String!
   }
 
-  enum InsightKind { improving declining weak_topic rushing consistency }
+  enum InsightKind { improving declining weak_topic rushing consistency careless }
   type TopicInsight {
     subject: String!
     topic: String!
